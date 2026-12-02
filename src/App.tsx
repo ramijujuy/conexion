@@ -1,15 +1,15 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  AlarmEvent,
+import React, { useState, useEffect, useCallback } from 'react';
+import {
   AlarmPreferences,
-  DatingProfile, 
-  IgnoreReasonKey, 
-  Language, 
-  RadarFilters, 
-  TabKey, 
-  Theme 
+  DatingProfile,
+  IgnoreReasonKey,
+  Language,
+  RadarFilters,
+  TabKey,
+  Theme,
 } from './types';
-import { datingBackend } from './services/mockBackend';
+import { datingBackend } from './services/supabaseBackend';
+import { supabase } from './lib/supabase';
 import { translations } from './i18n/translations';
 import { playAlarmChime } from './utils/alarmAudio';
 import { AuthView } from './components/AuthView';
@@ -30,6 +30,15 @@ import { AlarmsModal } from './components/AlarmsModal';
 import { ToastNotification } from './components/ToastNotification';
 import { DeviceFrameWrapper } from './components/DeviceFrameWrapper';
 
+function LoadingScreen() {
+  return (
+    <div className="min-h-screen bg-[#070b14] flex flex-col items-center justify-center gap-4">
+      <div className="w-12 h-12 rounded-full border-4 border-rose-500/30 border-t-rose-500 animate-spin" />
+      <p className="text-slate-400 text-sm font-medium">Conectando...</p>
+    </div>
+  );
+}
+
 export default function App() {
   const [lang, setLang] = useState<Language>(() => {
     const saved = localStorage.getItem('cercanias_lang');
@@ -40,36 +49,35 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('radar');
   const [viewMode, setViewMode] = useState<'radar' | 'grid'>('radar');
   const [isMobileSimulator, setIsMobileSimulator] = useState<boolean>(true);
+  const [isAppLoading, setIsAppLoading] = useState(true);
 
-  // Authentication state
   const [currentUser, setCurrentUser] = useState(() => datingBackend.getCurrentUser());
+  const [profiles, setProfiles] = useState<DatingProfile[]>([]);
+  const [radarProfiles, setRadarProfiles] = useState<DatingProfile[]>([]);
+  const [filters, setFiltersState] = useState<RadarFilters>(datingBackend.getFilters());
+  const [hasPaidSubscription, setHasPaidSubscription] = useState<boolean>(false);
+  const [selectedProfile, setSelectedProfile] = useState<DatingProfile | null>(null);
+  const [unreadChatsCount, setUnreadChatsCount] = useState<number>(0);
 
-  // Backend state
-  const [profiles, setProfiles] = useState<DatingProfile[]>(() => datingBackend.getProfiles());
-  const [radarProfiles, setRadarProfiles] = useState<DatingProfile[]>(() => datingBackend.getFilteredRadarProfiles());
-  const [filters, setFilters] = useState<RadarFilters>(() => datingBackend.getFilters());
-  const [hasPaidSubscription, setHasPaidSubscription] = useState<boolean>(() => datingBackend.hasActiveSubscription());
-
-  const [selectedProfile, setSelectedProfile] = useState<DatingProfile | null>(() => {
-    const list = datingBackend.getFilteredRadarProfiles();
-    return list.find((p) => p.id === 'profile_valeria') || list[0] || null;
-  });
-
-  // Navigation to sub-views & Web Portal separation
+  // Navigation state
   const [activeChatProfile, setActiveChatProfile] = useState<DatingProfile | null>(null);
   const [isIgnoredListOpen, setIsIgnoredListOpen] = useState(false);
   const [isWebPortalOpen, setIsWebPortalOpen] = useState(false);
 
-  // Mobile Prompt Window ("¿Deseas continuar chateando o enviar fotos instantáneas?")
+  // Mobile Prompt
   const [isMobilePromptOpen, setIsMobilePromptOpen] = useState(false);
-  const [mobilePromptTrigger, setMobilePromptTrigger] = useState<'chat' | 'photo' | 'alarms' | 'account'>('chat');
+  const [mobilePromptTrigger, setMobilePromptTrigger] = useState<
+    'chat' | 'photo' | 'alarms' | 'account'
+  >('chat');
   const [mobilePromptProfile, setMobilePromptProfile] = useState<DatingProfile | null>(null);
 
   // Alarms state (Premium)
   const [isAlarmsModalOpen, setIsAlarmsModalOpen] = useState(false);
-  const [alarmPrefs, setAlarmPrefs] = useState<AlarmPreferences>(() => datingBackend.getAlarmPreferences());
-  const [alarmEvents, setAlarmEvents] = useState<AlarmEvent[]>(() => datingBackend.getAlarmEvents());
-  const [unreadAlarmsCount, setUnreadAlarmsCount] = useState<number>(() => datingBackend.getUnreadAlarmCount());
+  const [alarmPrefs, setAlarmPrefs] = useState<AlarmPreferences>(
+    datingBackend.getAlarmPreferences()
+  );
+  const [alarmEvents, setAlarmEvents] = useState(() => datingBackend.getAlarmEvents());
+  const [unreadAlarmsCount, setUnreadAlarmsCount] = useState<number>(0);
 
   // Live photo & Ignore Modals
   const [isLivePhotoOpen, setIsLivePhotoOpen] = useState(false);
@@ -83,96 +91,196 @@ export default function App() {
 
   const t = translations[lang];
 
+  const showToast = useCallback((message: string, type: 'success' | 'alert' = 'success') => {
+    setToastMessage(message);
+    setToastType(type);
+    setTimeout(() => {
+      setToastMessage((curr) => (curr === message ? null : curr));
+    }, 3500);
+  }, []);
+
+  const syncState = useCallback(() => {
+    const user = datingBackend.getCurrentUser();
+    const all = datingBackend.getProfiles();
+    const filtered = datingBackend.getFilteredRadarProfiles();
+    setCurrentUser(user);
+    setProfiles(all);
+    setRadarProfiles(filtered);
+    setFiltersState(datingBackend.getFilters());
+    setHasPaidSubscription(datingBackend.hasActiveSubscription());
+    setAlarmPrefs(datingBackend.getAlarmPreferences());
+    setAlarmEvents(datingBackend.getAlarmEvents());
+    setUnreadAlarmsCount(datingBackend.getUnreadAlarmCount());
+    setUnreadChatsCount(datingBackend.getUnreadChatsCount());
+    setSelectedProfile((prev) =>
+      prev ? filtered.find((p) => p.id === prev.id) || filtered[0] || null : filtered[0] || null
+    );
+    setActiveChatProfile((prev) => (prev ? all.find((p) => p.id === prev.id) || null : null));
+  }, []);
+
+  const refreshData = useCallback(async () => {
+    await datingBackend.refreshProfiles();
+    syncState();
+  }, [syncState]);
+
   useEffect(() => {
     document.documentElement.classList.add('dark');
     localStorage.setItem('cercanias_lang', lang);
   }, [lang]);
 
-  // Background radar alarm watcher for Premium users who opted in
+  // Init Supabase session + Auth listener
+  useEffect(() => {
+    const init = async () => {
+      try {
+        await datingBackend.initialize();
+        syncState();
+      } catch (err) {
+        console.error('Init error:', err);
+      } finally {
+        setIsAppLoading(false);
+      }
+    };
+
+    init();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (event === 'SIGNED_IN' && session?.user) {
+        await datingBackend.initialize();
+        syncState();
+        setIsAppLoading(false);
+      } else if (event === 'SIGNED_OUT') {
+        setCurrentUser(null);
+        setProfiles([]);
+        setRadarProfiles([]);
+        setUnreadChatsCount(0);
+        setIsAppLoading(false);
+      }
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [syncState]);
+
+  // Global Realtime: incoming messages & profile presence
+  useEffect(() => {
+    if (!currentUser?.id) return;
+
+    const unsubPresence = datingBackend.subscribeToPresence(() => {
+      syncState();
+    });
+
+    const unsubIncoming = datingBackend.subscribeToIncomingChats(async (msg) => {
+      const sender = datingBackend.getProfileById(msg.senderId);
+      if (activeChatProfile?.id === msg.senderId) {
+        await datingBackend.loadChat(msg.senderId);
+      } else if (hasPaidSubscription && alarmPrefs.enabled && alarmPrefs.newMessageAlert && sender) {
+        await datingBackend.addAlarmEvent('message', sender.id);
+        if (alarmPrefs.soundEnabled) playAlarmChime('message');
+        showToast(
+          `🔔 ${lang === 'es' ? `Nuevo mensaje de ${sender.name}` : `New message from ${sender.name}`}`,
+          'success'
+        );
+      }
+      syncState();
+    });
+
+    return () => {
+      unsubPresence();
+      unsubIncoming();
+    };
+  }, [
+    currentUser?.id,
+    activeChatProfile?.id,
+    hasPaidSubscription,
+    alarmPrefs.enabled,
+    alarmPrefs.newMessageAlert,
+    alarmPrefs.soundEnabled,
+    lang,
+    syncState,
+    showToast,
+  ]);
+
+  // Active 1-on-1 Realtime chat subscription
+  useEffect(() => {
+    if (!activeChatProfile?.id) return;
+    const unsub = datingBackend.subscribeToChat(activeChatProfile.id, () => {
+      syncState();
+    });
+    return unsub;
+  }, [activeChatProfile?.id, syncState]);
+
+  // Background alarm watcher (Premium)
   useEffect(() => {
     if (!currentUser || !hasPaidSubscription || !alarmPrefs.enabled) return;
     if (!alarmPrefs.newNearbyAlert && !alarmPrefs.newOnlineAlert) return;
 
-    const interval = setInterval(() => {
+    const interval = setInterval(async () => {
       const types: ('nearby' | 'online')[] = [];
       if (alarmPrefs.newNearbyAlert) types.push('nearby');
       if (alarmPrefs.newOnlineAlert) types.push('online');
       if (types.length === 0) return;
 
       const pickedType = types[Math.floor(Math.random() * types.length)];
-      const evt = datingBackend.simulateRadarEvent(pickedType, lang);
-      if (evt) {
-        if (alarmPrefs.soundEnabled) playAlarmChime(pickedType);
-        refreshData();
-        showToast(`🔔 ${evt.message}`, 'success');
-      }
+      const available = radarProfiles.filter((p) => !p.isIgnored);
+      if (!available.length) return;
+
+      const target = available[Math.floor(Math.random() * available.length)];
+      await datingBackend.addAlarmEvent(pickedType, target.id);
+
+      if (alarmPrefs.soundEnabled) playAlarmChime(pickedType);
+      syncState();
+      showToast(
+        `🔔 ${
+          pickedType === 'nearby'
+            ? `${target.name} está cerca`
+            : `${target.name} se conectó`
+        }`,
+        'success'
+      );
     }, 28000);
 
     return () => clearInterval(interval);
-  }, [currentUser, hasPaidSubscription, alarmPrefs, lang]);
-
-  const showToast = (message: string, type: 'success' | 'alert' = 'success') => {
-    setToastMessage(message);
-    setToastType(type);
-    setTimeout(() => {
-      setToastMessage((curr) => (curr === message ? null : curr));
-    }, 3500);
-  };
-
-  const refreshData = () => {
-    const all = datingBackend.getProfiles();
-    const filtered = datingBackend.getFilteredRadarProfiles();
-    setProfiles(all);
-    setRadarProfiles(filtered);
-    setFilters(datingBackend.getFilters());
-    setHasPaidSubscription(datingBackend.hasActiveSubscription());
-    setCurrentUser(datingBackend.getCurrentUser());
-    setAlarmPrefs(datingBackend.getAlarmPreferences());
-    setAlarmEvents(datingBackend.getAlarmEvents());
-    setUnreadAlarmsCount(datingBackend.getUnreadAlarmCount());
-
-    if (selectedProfile) {
-      setSelectedProfile(filtered.find((p) => p.id === selectedProfile.id) || filtered[0] || null);
-    }
-    if (activeChatProfile) {
-      setActiveChatProfile(all.find((p) => p.id === activeChatProfile.id) || null);
-    }
-  };
+  }, [currentUser, hasPaidSubscription, alarmPrefs, radarProfiles, syncState, showToast]);
 
   // Auth handlers
-  const handleSuccessAuth = () => {
-    refreshData();
+  const handleSuccessAuth = async () => {
+    await datingBackend.initialize();
+    syncState();
     showToast(t.auth.verificationSuccess, 'success');
   };
 
-  const handleLogout = () => {
-    datingBackend.logout();
+  const handleLogout = async () => {
+    await datingBackend.logout();
     setCurrentUser(null);
+    setActiveChatProfile(null);
     setIsWebPortalOpen(false);
     showToast(lang === 'es' ? 'Sesión cerrada.' : 'Logged out.');
   };
 
-  // Filter & radar handlers
-  const handleSaveFilters = (newFilters: RadarFilters) => {
-    datingBackend.updateFilters(newFilters);
-    refreshData();
+  // Filter handlers
+  const handleSaveFilters = async (newFilters: RadarFilters) => {
+    await datingBackend.setFilters(newFilters);
+    syncState();
     showToast(lang === 'es' ? 'Filtros aplicados al radar.' : 'Filters applied to radar.');
   };
 
   // Ignore handlers
-  const handleIgnore = (profileId: string, reasonKey: IgnoreReasonKey, note?: string) => {
-    datingBackend.ignoreProfile(profileId, reasonKey, note);
-    refreshData();
+  const handleIgnore = async (profileId: string, reasonKey: IgnoreReasonKey, note?: string) => {
+    await datingBackend.ignoreProfile(profileId, reasonKey, note);
+    syncState();
     showToast(t.ignoreSystem.ignoredSuccess, 'alert');
   };
 
-  const handleUnignore = (profileId: string) => {
-    datingBackend.unignoreProfile(profileId);
-    refreshData();
+  const handleUnignore = async (profileId: string) => {
+    await datingBackend.unignoreProfile(profileId);
+    syncState();
     showToast(t.ignoreSystem.unignoredSuccess, 'success');
   };
 
-  // Trigger mobile prompt window before navigating to web portal
+  // Upgrade prompt
   const openMobileUpgradePrompt = (
     trigger: 'chat' | 'photo' | 'alarms' | 'account',
     profile: DatingProfile | null = null
@@ -182,77 +290,65 @@ export default function App() {
     setIsMobilePromptOpen(true);
   };
 
-  // Alarms handlers (Premium only)
-  const handleOpenAlarms = () => {
-    datingBackend.markAlarmEventsRead();
-    refreshData();
+  // Alarms handlers
+  const handleOpenAlarms = async () => {
+    await datingBackend.markAlarmsRead();
+    syncState();
     setIsAlarmsModalOpen(true);
   };
 
-  const handleUpdateAlarms = (partial: Partial<AlarmPreferences>) => {
+  const handleUpdateAlarms = async (partial: Partial<AlarmPreferences>) => {
     if (!hasPaidSubscription) {
       setIsAlarmsModalOpen(false);
       openMobileUpgradePrompt('alarms');
       return;
     }
-    datingBackend.updateAlarmPreferences(partial);
-    refreshData();
+    const updated = { ...alarmPrefs, ...partial };
+    await datingBackend.updateAlarmPreferences(updated);
+    syncState();
   };
 
-  const handleTriggerTestAlarm = (type: 'nearby' | 'online' | 'message') => {
+  const handleTriggerTestAlarm = async (type: 'nearby' | 'online' | 'message') => {
     if (!hasPaidSubscription) {
       setIsAlarmsModalOpen(false);
       openMobileUpgradePrompt('alarms');
       return;
     }
+
+    const target = radarProfiles.find((p) => !p.isIgnored) || radarProfiles[0];
+    if (!target) return;
 
     if (type === 'message') {
-      const target = profiles.find((p) => !p.isIgnored) || profiles[0];
-      if (!target) return;
-      datingBackend.receiveSimulatedReply(target.id, lang);
-      const evt = datingBackend.recordAlarmEvent(
-        'message',
-        target,
-        lang === 'es'
-          ? `💬 Nuevo mensaje de ${target.name} (${target.distanceText})`
-          : `💬 New message from ${target.name} (${target.distanceText})`
-      );
-      if (alarmPrefs.soundEnabled) playAlarmChime('message');
-      refreshData();
-      showToast(`🔔 ${evt.message}`, 'success');
-      return;
+      await datingBackend.receiveSimulatedReply(target.id, lang);
     }
-
-    const evt = datingBackend.simulateRadarEvent(type, lang);
-    if (evt) {
-      if (alarmPrefs.soundEnabled) playAlarmChime(type);
-      refreshData();
-      showToast(`🔔 ${evt.message}`, 'success');
-    }
+    await datingBackend.addAlarmEvent(type, target.id);
+    if (alarmPrefs.soundEnabled) playAlarmChime(type);
+    syncState();
+    showToast(`🔔 Alarma de prueba: ${type}`, 'success');
   };
 
-  // Personal chat handlers (First message & reply FREE)
-  const handleOpenChat = (profile: DatingProfile) => {
+  // Chat handlers
+  const handleOpenChat = async (profile: DatingProfile) => {
     setActiveChatProfile(profile);
+    await datingBackend.loadChat(profile.id);
+    syncState();
   };
 
-  const handleSendMessage = (receiverId: string, text: string) => {
+  const handleSendMessage = async (receiverId: string, text: string) => {
     const quotaBefore = datingBackend.getChatQuotaStatus(receiverId);
-    datingBackend.sendMessage(receiverId, text);
-    refreshData();
+    await datingBackend.sendMessage(receiverId, text);
+    syncState();
 
-    // If user just sent their 1st free message without subscription, simulate the free 1st reply
     if (!hasPaidSubscription && quotaBefore.hasFreeFirstMessageLeft) {
       showToast(
         lang === 'es'
-          ? 'Primer mensaje enviado gratis. Esperando respuesta...'
-          : 'Free 1st message sent. Waiting for reply...',
+          ? 'Primer mensaje enviado gratis.'
+          : 'Free 1st message sent.',
         'success'
       );
-      setTimeout(() => {
-        const reply = datingBackend.receiveSimulatedReply(receiverId, lang);
+      setTimeout(async () => {
+        const reply = await datingBackend.receiveSimulatedReply(receiverId, lang);
         if (reply) {
-          refreshData();
           const sender = datingBackend.getProfileById(receiverId);
           showToast(
             lang === 'es'
@@ -260,28 +356,25 @@ export default function App() {
               : `${sender?.name || 'Someone'} replied to your first message!`,
             'success'
           );
+          syncState();
         }
-      }, 950);
+      }, 1200);
     } else if (hasPaidSubscription && alarmPrefs.enabled && alarmPrefs.newMessageAlert) {
-      // Simulate reply triggering new message alarm for opted-in Premium user
-      setTimeout(() => {
-        const reply = datingBackend.receiveSimulatedReply(receiverId, lang);
+      setTimeout(async () => {
+        const reply = await datingBackend.receiveSimulatedReply(receiverId, lang);
         if (reply) {
           const sender = datingBackend.getProfileById(receiverId);
           if (sender) {
-            const evt = datingBackend.recordAlarmEvent(
-              'message',
-              sender,
-              lang === 'es'
-                ? `💬 Nuevo mensaje de ${sender.name}`
-                : `💬 New message from ${sender.name}`
-            );
+            await datingBackend.addAlarmEvent('message', sender.id);
             if (alarmPrefs.soundEnabled) playAlarmChime('message');
-            refreshData();
-            showToast(`🔔 ${evt.message}`, 'success');
+            syncState();
+            showToast(
+              `🔔 ${lang === 'es' ? `Nuevo mensaje de ${sender.name}` : `New message from ${sender.name}`}`,
+              'success'
+            );
           }
         }
-      }, 1100);
+      }, 1400);
     }
   };
 
@@ -294,53 +387,67 @@ export default function App() {
     setIsLivePhotoOpen(true);
   };
 
-  const handleSendLivePhoto = (
+  const handleSendLivePhoto = async (
     receiverId: string,
     photoUrl: string,
     source: 'instant' | 'upload' = 'instant'
   ) => {
-    datingBackend.sendLiveMomentPhoto(receiverId, photoUrl, source, lang);
-    refreshData();
+    await datingBackend.sendLiveMomentPhoto(receiverId, photoUrl, source, lang);
+    syncState();
     showToast(
       source === 'instant' ? t.livePhotoModal.sentInstantSuccess : t.livePhotoModal.sentSuccess,
       'success'
     );
   };
 
-  const handleRevealInstantPhoto = (messageId: string) => {
-    datingBackend.revealInstantPhoto(messageId);
-    refreshData();
+  const handleRevealInstantPhoto = async (messageId: string) => {
+    await datingBackend.revealInstantPhoto(messageId);
+    syncState();
   };
 
-  // Subscription handlers (Web Portal ONLY)
-  const handleSuccessSubscribe = () => {
-    refreshData();
+  // Subscription handlers
+  const handleSuccessSubscribe = async () => {
+    await refreshData();
     setIsWebPortalOpen(false);
     showToast(t.subscription.subscribedSuccess, 'success');
   };
 
-  // Ghost handler
-  const handleToggleGhostMode = () => {
-    const nextVal = !currentUser?.isGhostMode;
-    datingBackend.updateUserSettings({ isGhostMode: nextVal });
-    refreshData();
+  // Ghost mode
+  const handleToggleGhostMode = async () => {
+    await datingBackend.toggleGhostMode();
+    syncState();
+    const isNowGhost = datingBackend.getCurrentUser()?.isGhostMode;
     showToast(
-      nextVal
-        ? (lang === 'es' ? 'Modo Fantasma activado: estás invisible en el radar.' : 'Ghost mode active.')
-        : (lang === 'es' ? 'Modo Visible activado: personas cercanas pueden verte.' : 'Visible on radar.'),
-      nextVal ? 'alert' : 'success'
+      isNowGhost
+        ? lang === 'es'
+          ? 'Modo Fantasma activado: estás invisible en el radar.'
+          : 'Ghost mode active.'
+        : lang === 'es'
+        ? 'Modo Visible activado: personas cercanas pueden verte.'
+        : 'Visible on radar.',
+      isNowGhost ? 'alert' : 'success'
     );
   };
 
-  const handleResetData = () => {
-    datingBackend.resetDefaults();
-    refreshData();
-    showToast(lang === 'es' ? 'Datos restablecidos a los valores originales.' : 'Data reset to defaults.');
+  const handleResetData = async () => {
+    await datingBackend.resetDefaults();
+    await refreshData();
+    showToast(lang === 'es' ? 'Datos actualizados desde el servidor.' : 'Data refreshed from server.');
   };
+
+  const mapIconPhoto =
+    currentUser?.selectedIconPhotoIndex !== null &&
+    currentUser?.photos &&
+    currentUser.photos.length > 0
+      ? currentUser.photos[currentUser.selectedIconPhotoIndex ?? 0] ?? null
+      : null;
 
   const ignoredProfiles = profiles.filter((p) => p.isIgnored);
 
-  // If user is not authenticated, render Login / Register Authenticator View
+  if (isAppLoading) {
+    return <LoadingScreen />;
+  }
+
   if (!currentUser) {
     return (
       <DeviceFrameWrapper
@@ -358,7 +465,6 @@ export default function App() {
     );
   }
 
-  // WEB PORTAL VIEW: Only on the official app website do we show plans & payment methods!
   if (isWebPortalOpen) {
     return (
       <div className="relative min-h-screen bg-[#070b14] text-white">
@@ -376,10 +482,6 @@ export default function App() {
     );
   }
 
-  // Compute user's chosen map icon thumbnail (or null if none/anonymous)
-  const mapIconPhoto = datingBackend.getUserMapIconUrl();
-
-  // Active Mobile App view content (ZERO payment plans or payment methods rendered inside Mobile App)
   let content = null;
 
   if (activeChatProfile) {
@@ -387,6 +489,7 @@ export default function App() {
     content = (
       <DatingChatView
         profile={activeChatProfile}
+        currentUserId={currentUser.id}
         messages={datingBackend.getChat(activeChatProfile.id)}
         onSendMessage={handleSendMessage}
         onOpenLivePhoto={handleOpenLivePhoto}
@@ -459,61 +562,58 @@ export default function App() {
         onLogout={handleLogout}
         ignoredCount={ignoredProfiles.length}
         theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
         lang={lang}
         onToggleLanguage={setLang}
         onResetData={handleResetData}
-        onPhotosUpdated={refreshData}
+        onPhotosUpdated={syncState}
+      />
+    );
+  } else if (viewMode === 'grid') {
+    content = (
+      <GridView
+        profiles={radarProfiles}
+        filters={filters}
+        onSelectProfile={setSelectedProfile}
+        onOpenChat={handleOpenChat}
+        onOpenLivePhoto={handleOpenLivePhoto}
+        onOpenIgnoreModal={(p) => {
+          setIgnoreTarget(p);
+          setIsIgnoreModalOpen(true);
+        }}
+        onToggleViewMode={() => setViewMode('radar')}
+        onOpenFilters={() => setActiveTab('filters')}
+        onOpenSubscription={() => openMobileUpgradePrompt('chat', selectedProfile)}
+        hasPaidSubscription={hasPaidSubscription}
+        lang={lang}
       />
     );
   } else {
-    // Default 'radar' tab with STRICT PREFERENCES
-    if (viewMode === 'grid') {
-      content = (
-        <GridView
-          profiles={radarProfiles}
-          filters={filters}
-          onSelectProfile={setSelectedProfile}
-          onOpenChat={handleOpenChat}
-          onOpenLivePhoto={handleOpenLivePhoto}
-          onOpenIgnoreModal={(p) => {
-            setIgnoreTarget(p);
-            setIsIgnoreModalOpen(true);
-          }}
-          onToggleViewMode={() => setViewMode('radar')}
-          onOpenFilters={() => setActiveTab('filters')}
-          onOpenSubscription={() => openMobileUpgradePrompt('chat', selectedProfile)}
-          hasPaidSubscription={hasPaidSubscription}
-          lang={lang}
-        />
-      );
-    } else {
-      content = (
-        <RadarView
-          profiles={radarProfiles}
-          filters={filters}
-          selectedProfile={selectedProfile}
-          mapIconPhoto={mapIconPhoto}
-          onSelectProfile={setSelectedProfile}
-          onOpenChat={handleOpenChat}
-          onOpenLivePhoto={handleOpenLivePhoto}
-          onOpenIgnoreModal={(p) => {
-            setIgnoreTarget(p);
-            setIsIgnoreModalOpen(true);
-          }}
-          onOpenFilters={() => setActiveTab('filters')}
-          onOpenSubscription={() => openMobileUpgradePrompt('chat', selectedProfile)}
-          onOpenAlarms={handleOpenAlarms}
-          onToggleViewMode={() => setViewMode('grid')}
-          isGhostMode={Boolean(currentUser.isGhostMode)}
-          onToggleGhostMode={handleToggleGhostMode}
-          hasPaidSubscription={hasPaidSubscription}
-          alarmsEnabled={alarmPrefs.enabled}
-          unreadAlarmsCount={unreadAlarmsCount}
-          lang={lang}
-        />
-      );
-    }
+    content = (
+      <RadarView
+        profiles={radarProfiles}
+        filters={filters}
+        selectedProfile={selectedProfile}
+        mapIconPhoto={mapIconPhoto}
+        onSelectProfile={setSelectedProfile}
+        onOpenChat={handleOpenChat}
+        onOpenLivePhoto={handleOpenLivePhoto}
+        onOpenIgnoreModal={(p) => {
+          setIgnoreTarget(p);
+          setIsIgnoreModalOpen(true);
+        }}
+        onOpenFilters={() => setActiveTab('filters')}
+        onOpenSubscription={() => openMobileUpgradePrompt('chat', selectedProfile)}
+        onOpenAlarms={handleOpenAlarms}
+        onToggleViewMode={() => setViewMode('grid')}
+        isGhostMode={Boolean(currentUser.isGhostMode)}
+        onToggleGhostMode={handleToggleGhostMode}
+        hasPaidSubscription={hasPaidSubscription}
+        alarmsEnabled={alarmPrefs.enabled}
+        unreadAlarmsCount={unreadAlarmsCount}
+        lang={lang}
+      />
+    );
   }
 
   return (
@@ -525,20 +625,20 @@ export default function App() {
       <div className="relative min-h-screen bg-[#070b14] text-white">
         {content}
 
-        {/* Bottom Tab Bar (hidden when in 1-on-1 chat or fullscreen filter edit) */}
         {!activeChatProfile && activeTab !== 'filters' && !isIgnoredListOpen && (
           <DatingBottomNav
             activeTab={activeTab}
             onSelectTab={setActiveTab}
-            unreadChatsCount={1}
-            useAnonymousAvatar={currentUser.selectedIconPhotoIndex === null || currentUser.photos.length === 0}
+            unreadChatsCount={unreadChatsCount}
+            useAnonymousAvatar={
+              currentUser.selectedIconPhotoIndex === null || currentUser.photos.length === 0
+            }
             hasPaidSubscription={hasPaidSubscription}
             userPhoto={mapIconPhoto}
             lang={lang}
           />
         )}
 
-        {/* Live Photo Modal */}
         <LivePhotoModal
           profile={livePhotoTarget}
           isOpen={isLivePhotoOpen}
@@ -550,7 +650,6 @@ export default function App() {
           lang={lang}
         />
 
-        {/* Ignore Confirmation Modal */}
         <DatingIgnoreModal
           profile={ignoreTarget}
           isOpen={isIgnoreModalOpen}
@@ -562,7 +661,6 @@ export default function App() {
           lang={lang}
         />
 
-        {/* Smart Alarms Settings & Alert Log Modal (Premium) */}
         <AlarmsModal
           isOpen={isAlarmsModalOpen}
           onClose={() => setIsAlarmsModalOpen(false)}
@@ -578,7 +676,6 @@ export default function App() {
           lang={lang}
         />
 
-        {/* Mobile App Upgrade Prompt Window (NO prices or payment methods shown) */}
         <MobileUpgradePromptModal
           isOpen={isMobilePromptOpen}
           triggerType={mobilePromptTrigger}
@@ -591,7 +688,6 @@ export default function App() {
           lang={lang}
         />
 
-        {/* Action Toast Feedback */}
         <ToastNotification
           message={toastMessage}
           type={toastType}

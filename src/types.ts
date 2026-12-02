@@ -29,6 +29,16 @@ export interface AlarmEvent {
   isRead: boolean;
 }
 
+export type PaymentMethodId =
+  | 'paypal'
+  | 'card'
+  | 'crypto'
+  | 'local'
+  | 'mercadopago'
+  | 'pix'
+  | 'transfer'
+  | (string & {});
+
 export interface SubscriptionInfo {
   isActive: boolean;
   planId?: SubscriptionPlanId;
@@ -36,7 +46,7 @@ export interface SubscriptionInfo {
   currencyCode?: CurrencyCode;
   startDate?: string;
   expiresDate?: string;
-  paymentMethod?: 'paypal' | 'card' | 'crypto' | 'local';
+  paymentMethod?: PaymentMethodId;
   autoRenew: boolean;
 }
 
@@ -84,6 +94,7 @@ export interface DatingProfile {
   isOnline: boolean;
   isVerified: boolean;
   instantPhotosEnabled: boolean;
+  gender?: 'male' | 'female' | 'other';
   radarAngle: number;
   radarDistancePct: number;
   isIgnored: boolean;

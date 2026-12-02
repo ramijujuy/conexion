@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { AlarmPreferences, IntentionType, Language, Theme } from '../types';
 import { translations } from '../i18n/translations';
-import { datingBackend } from '../services/mockBackend';
+import { datingBackend } from '../services/supabaseBackend';
 import { INTENTION_OPTIONS } from '../constants/intentions';
 
 interface ProfileViewProps {
@@ -79,7 +79,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     const file = e.target.files?.[0];
     if (file) {
       const reader = new FileReader();
-      reader.onload = (event) => {
+      reader.onload = async (event) => {
         if (event.target?.result) {
           const url = event.target.result as string;
           const next = [...photos];
@@ -90,7 +90,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             next.push(url);
           }
           const nextIconIndex = selectedIconIndex === null ? 0 : selectedIconIndex;
-          datingBackend.updateProfilePhotos(next, nextIconIndex);
+          await datingBackend.updateProfilePhotos(next, nextIconIndex);
           onPhotosUpdated();
         }
       };
@@ -98,23 +98,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
-  const handleSelectIcon = (index: number) => {
-    datingBackend.updateProfilePhotos(photos, index);
+  const handleSelectIcon = async (index: number) => {
+    await datingBackend.updateProfilePhotos(photos, index);
     onPhotosUpdated();
   };
 
-  const handleToggleAnonymousIcon = () => {
+  const handleToggleAnonymousIcon = async () => {
     if (isUsingAnonymousIcon) {
-      // Pick first photo if available
-      datingBackend.updateProfilePhotos(photos, photos.length > 0 ? 0 : null);
+      await datingBackend.updateProfilePhotos(photos, photos.length > 0 ? 0 : null);
     } else {
-      // Switch to anonymous icon only
-      datingBackend.updateProfilePhotos(photos, null);
+      await datingBackend.updateProfilePhotos(photos, null);
     }
     onPhotosUpdated();
   };
 
-  const handleRemovePhoto = (index: number) => {
+  const handleRemovePhoto = async (index: number) => {
     const next = photos.filter((_, i) => i !== index);
     let nextIcon: number | null = selectedIconIndex;
     if (selectedIconIndex === index) {
@@ -122,19 +120,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     } else if (selectedIconIndex !== null && selectedIconIndex > index) {
       nextIcon = selectedIconIndex - 1;
     }
-    datingBackend.updateProfilePhotos(next, nextIcon);
+    await datingBackend.updateProfilePhotos(next, nextIcon);
     onPhotosUpdated();
   };
 
   const userIntentions = currentUser?.intentions || [];
 
-  const handleToggleIntention = (key: IntentionType) => {
+  const handleToggleIntention = async (key: IntentionType) => {
     const exists = userIntentions.includes(key);
     if (exists && userIntentions.length === 1) return; // keep at least 1
     const next = exists
       ? userIntentions.filter((i) => i !== key)
       : [...userIntentions, key];
-    datingBackend.updateUserIntentions(next);
+    await datingBackend.updateUserIntentions(next);
     onPhotosUpdated();
   };
 

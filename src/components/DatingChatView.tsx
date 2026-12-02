@@ -18,6 +18,7 @@ import { translations } from '../i18n/translations';
 
 interface DatingChatViewProps {
   profile: DatingProfile | null;
+  currentUserId?: string;
   messages: ChatMessage[];
   onSendMessage: (receiverId: string, text: string) => void;
   onOpenLivePhoto: (profile: DatingProfile) => void;
@@ -33,6 +34,7 @@ interface DatingChatViewProps {
 
 export const DatingChatView: React.FC<DatingChatViewProps> = ({
   profile,
+  currentUserId,
   messages,
   onSendMessage,
   onOpenLivePhoto,
@@ -197,7 +199,7 @@ export const DatingChatView: React.FC<DatingChatViewProps> = ({
 
         {/* Messages list */}
         {messages.map((m) => {
-          const isMe = m.senderId === 'user_me';
+          const isMe = m.senderId === (currentUserId || 'user_me');
           return (
             <div
               key={m.id}

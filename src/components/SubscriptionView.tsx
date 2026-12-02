@@ -9,9 +9,9 @@ import {
   Smartphone,
   Coins,
 } from 'lucide-react';
-import { CurrencyCode, Language, SubscriptionPlanId } from '../types';
+import { CurrencyCode, Language, PaymentMethodId, SubscriptionPlanId } from '../types';
 import { translations } from '../i18n/translations';
-import { datingBackend } from '../services/mockBackend';
+import { datingBackend } from '../services/supabaseBackend';
 import {
   detectDefaultCurrency,
   formatLocalPriceFromUsd,
@@ -36,7 +36,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
     const userCurr = datingBackend.getCurrentUser()?.preferredCurrency;
     return userCurr || detectDefaultCurrency(lang);
   });
-  const [paymentMethod, setPaymentMethod] = useState<'paypal' | 'card' | 'crypto' | 'local'>('paypal');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>('local');
   const [isProcessing, setIsProcessing] = useState(false);
   const [successBanner, setSuccessBanner] = useState(false);
 
@@ -53,20 +53,18 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
     }
   };
 
-  const handleSubscribe = () => {
+  const handleSubscribe = async () => {
     setIsProcessing(true);
+    await datingBackend.subscribe(selectedPlan, paymentMethod, currency);
+    setIsProcessing(false);
+    setSuccessBanner(true);
     setTimeout(() => {
-      datingBackend.subscribe(selectedPlan, paymentMethod, currency);
-      setIsProcessing(false);
-      setSuccessBanner(true);
-      setTimeout(() => {
-        onSuccessSubscribe();
-      }, 1500);
-    }, 1100);
+      onSuccessSubscribe();
+    }, 1500);
   };
 
-  const handleCancelSub = () => {
-    datingBackend.cancelSubscription();
+  const handleCancelSub = async () => {
+    await datingBackend.cancelSubscription();
     onSuccessSubscribe();
   };
 
@@ -306,22 +304,31 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
           </div>
         </div>
 
-        {/* Payment Methods */}
+        {/* Payment Methods (Simulados — listos para agregar más pasarelas) */}
         <div className="space-y-2">
-          <label className="text-xs font-bold text-slate-400 block">
-            {t.subscription.paymentMethodTitle}
-          </label>
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-bold text-slate-400 block">
+              {t.subscription.paymentMethodTitle}
+            </label>
+            <span className="text-[10px] px-2 py-0.5 rounded-md bg-amber-950/60 border border-amber-800/50 text-amber-300 font-semibold">
+              {lang === 'es' ? 'Modo simulado' : 'Simulated mode'}
+            </span>
+          </div>
           <div className="grid grid-cols-2 gap-2">
-            {[
-              { id: 'local', label: t.subscription.optionLocal, badge: `${currencyConfig.countryFlag} Local (${currency})` },
-              { id: 'card', label: t.subscription.optionCard, badge: 'Tarjeta' },
-              { id: 'paypal', label: t.subscription.optionPaypal, badge: 'PayPal' },
-              { id: 'crypto', label: t.subscription.optionCrypto, badge: 'Cripto / USDT' },
-            ].map(({ id, label, badge }) => (
+            {(
+              [
+                { id: 'local', label: t.subscription.optionLocal, badge: `${currencyConfig.countryFlag} Local (${currency})` },
+                { id: 'mercadopago', label: lang === 'es' ? 'Checkout MercadoPago (Simulado)' : 'MercadoPago Checkout (Simulated)', badge: 'MercadoPago' },
+                { id: 'card', label: t.subscription.optionCard, badge: 'Tarjeta' },
+                { id: 'paypal', label: t.subscription.optionPaypal, badge: 'PayPal' },
+                { id: 'transfer', label: lang === 'es' ? 'Transferencia / Alias' : 'Bank Transfer', badge: 'Transferencia' },
+                { id: 'crypto', label: t.subscription.optionCrypto, badge: 'Cripto / USDT' },
+              ] as { id: PaymentMethodId; label: string; badge: string }[]
+            ).map(({ id, label, badge }) => (
               <button
                 key={id}
                 type="button"
-                onClick={() => setPaymentMethod(id as 'paypal' | 'card' | 'crypto' | 'local')}
+                onClick={() => setPaymentMethod(id)}
                 className={`p-3 rounded-2xl border text-xs font-bold text-left transition-all ${
                   paymentMethod === id
                     ? 'bg-rose-950/50 border-rose-500 text-white shadow-md'

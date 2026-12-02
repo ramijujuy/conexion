@@ -9,7 +9,7 @@ import {
   Sparkles 
 } from 'lucide-react';
 import { DatingProfile, Language } from '../types';
-import { datingBackend } from '../services/mockBackend';
+import { datingBackend } from '../services/supabaseBackend';
 
 interface ChatsListViewProps {
   profiles: DatingProfile[];
