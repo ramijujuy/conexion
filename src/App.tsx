@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   AlarmPreferences,
   DatingProfile,
+  GpsStatus,
   IgnoreReasonKey,
   Language,
   RadarFilters,
@@ -58,6 +59,7 @@ export default function App() {
   const [hasPaidSubscription, setHasPaidSubscription] = useState<boolean>(false);
   const [selectedProfile, setSelectedProfile] = useState<DatingProfile | null>(null);
   const [unreadChatsCount, setUnreadChatsCount] = useState<number>(0);
+  const [gpsStatus, setGpsStatus] = useState<GpsStatus>(() => datingBackend.getGpsStatus());
 
   // Navigation state
   const [activeChatProfile, setActiveChatProfile] = useState<DatingProfile | null>(null);
@@ -112,6 +114,7 @@ export default function App() {
     setAlarmEvents(datingBackend.getAlarmEvents());
     setUnreadAlarmsCount(datingBackend.getUnreadAlarmCount());
     setUnreadChatsCount(datingBackend.getUnreadChatsCount());
+    setGpsStatus(datingBackend.getGpsStatus());
     setSelectedProfile((prev) =>
       prev ? filtered.find((p) => p.id === prev.id) || filtered[0] || null : filtered[0] || null
     );
@@ -163,6 +166,37 @@ export default function App() {
       subscription.unsubscribe();
     };
   }, [syncState]);
+
+  // Sync real GPS location when authenticated
+  const handleRequestGps = useCallback(async () => {
+    setGpsStatus('requesting');
+    const nextStatus = await datingBackend.syncMyLocation();
+    setGpsStatus(nextStatus);
+    syncState();
+    if (nextStatus === 'active') {
+      showToast(
+        lang === 'es'
+          ? '📍 GPS real activado: distancias actualizadas.'
+          : '📍 Real GPS active: distances updated.',
+        'success'
+      );
+    } else if (nextStatus === 'denied') {
+      showToast(
+        lang === 'es'
+          ? 'Permiso de ubicación denegado. Usando radar aproximado.'
+          : 'Location permission denied. Using approximate radar.',
+        'alert'
+      );
+    }
+  }, [lang, syncState, showToast]);
+
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    datingBackend.syncMyLocation().then((status) => {
+      setGpsStatus(status);
+      syncState();
+    });
+  }, [currentUser?.id, syncState]);
 
   // Global Realtime: incoming messages & profile presence
   useEffect(() => {
@@ -263,6 +297,7 @@ export default function App() {
   // Filter handlers
   const handleSaveFilters = async (newFilters: RadarFilters) => {
     await datingBackend.setFilters(newFilters);
+    await datingBackend.refreshProfiles();
     syncState();
     showToast(lang === 'es' ? 'Filtros aplicados al radar.' : 'Filters applied to radar.');
   };
@@ -611,6 +646,8 @@ export default function App() {
         hasPaidSubscription={hasPaidSubscription}
         alarmsEnabled={alarmPrefs.enabled}
         unreadAlarmsCount={unreadAlarmsCount}
+        gpsStatus={gpsStatus}
+        onRequestGps={handleRequestGps}
         lang={lang}
       />
     );

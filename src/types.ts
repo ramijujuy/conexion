@@ -1,5 +1,6 @@
 export type Language = 'es' | 'en';
 export type Theme = 'dark' | 'light';
+export type GpsStatus = 'idle' | 'requesting' | 'active' | 'denied' | 'unavailable';
 
 export type BodyType = 'athletic' | 'average' | 'slim' | 'curvy';
 export type GenderPreference = 'all' | 'women' | 'men';
@@ -95,6 +96,7 @@ export interface DatingProfile {
   isVerified: boolean;
   instantPhotosEnabled: boolean;
   gender?: 'male' | 'female' | 'other';
+  hasRealGps?: boolean;
   radarAngle: number;
   radarDistancePct: number;
   isIgnored: boolean;

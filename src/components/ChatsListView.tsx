@@ -58,8 +58,8 @@ export const ChatsListView: React.FC<ChatsListViewProps> = ({
             <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>
               {lang === 'es'
-                ? 'Primer mensaje y su respuesta son libres en cada chat'
-                : 'Your first message and reply are free in every chat'}
+                ? 'Primer contacto gratis con opciones predefinidas. Al suscribirte liberas el chat de texto libre.'
+                : 'Free first contact uses predefined phrases. Subscribe to unlock free-text chat.'}
             </span>
           </div>
           <button

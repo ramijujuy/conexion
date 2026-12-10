@@ -16,7 +16,7 @@ import {
   Lock,
   Crown
 } from 'lucide-react';
-import { DatingProfile, Language, RadarFilters } from '../types';
+import { DatingProfile, GpsStatus, Language, RadarFilters } from '../types';
 import { translations } from '../i18n/translations';
 import { getIntentionMeta } from '../constants/intentions';
 
@@ -38,6 +38,8 @@ interface RadarViewProps {
   hasPaidSubscription: boolean;
   alarmsEnabled: boolean;
   unreadAlarmsCount: number;
+  gpsStatus?: GpsStatus;
+  onRequestGps?: () => void;
   lang: Language;
 }
 
@@ -59,6 +61,8 @@ export const RadarView: React.FC<RadarViewProps> = ({
   hasPaidSubscription,
   alarmsEnabled,
   unreadAlarmsCount,
+  gpsStatus = 'idle',
+  onRequestGps,
   lang,
 }) => {
   const t = translations[lang];
@@ -171,9 +175,38 @@ export const RadarView: React.FC<RadarViewProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-1 text-sky-400 font-medium">
-          <MapPin className="w-3.5 h-3.5" />
-          <span>{t.radarScreen.radiusLabel}: {filters.maxDistanceKm} km</span>
+        <div className="flex items-center gap-2">
+          {onRequestGps && (
+            <button
+              type="button"
+              onClick={onRequestGps}
+              className={`px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 transition-all ${
+                gpsStatus === 'active'
+                  ? 'bg-emerald-950/60 border-emerald-700/70 text-emerald-300'
+                  : gpsStatus === 'requesting'
+                  ? 'bg-sky-950/60 border-sky-700/70 text-sky-300 animate-pulse'
+                  : 'bg-amber-950/50 border-amber-700/60 text-amber-300 hover:bg-amber-900/50'
+              }`}
+              title={lang === 'es' ? 'Actualizar ubicación GPS' : 'Update GPS location'}
+            >
+              <MapPin className="w-3 h-3" />
+              <span>
+                {gpsStatus === 'active'
+                  ? 'GPS Real'
+                  : gpsStatus === 'requesting'
+                  ? lang === 'es'
+                    ? 'Ubicando...'
+                    : 'Locating...'
+                  : lang === 'es'
+                  ? 'Activar GPS'
+                  : 'Enable GPS'}
+              </span>
+            </button>
+          )}
+          <div className="flex items-center gap-1 text-sky-400 font-medium">
+            <MapPin className="w-3.5 h-3.5" />
+            <span>{t.radarScreen.radiusLabel}: {filters.maxDistanceKm} km</span>
+          </div>
         </div>
       </div>
 

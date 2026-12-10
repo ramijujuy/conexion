@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ChatMessage, DatingProfile, Language } from '../types';
 import { translations } from '../i18n/translations';
+import { getPredefinedOptionsForContext } from '../constants/predefinedChats';
 
 interface DatingChatViewProps {
   profile: DatingProfile | null;
@@ -61,6 +62,17 @@ export const DatingChatView: React.FC<DatingChatViewProps> = ({
   if (!profile) return null;
 
   const canSendNow = hasPaidSubscription || canSendFreeFirstMessage;
+  const hasIncomingMessages = messages.some((m) => m.senderId !== (currentUserId || 'user_me'));
+  const predefinedOptions = getPredefinedOptionsForContext(hasIncomingMessages, lang);
+
+  const handleSendPredefined = (predefinedText: string) => {
+    if (profile.isIgnored) return;
+    if (!canSendNow) {
+      onPromptUpgrade('chat', profile);
+      return;
+    }
+    onSendMessage(profile.id, predefinedText);
+  };
 
   const handleSend = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -360,15 +372,57 @@ export const DatingChatView: React.FC<DatingChatViewProps> = ({
             <button
               type="button"
               onClick={() => onPromptUpgrade('chat', profile)}
-              className="flex-1 px-4 py-2.5 text-left text-xs rounded-2xl bg-[#141f32] border border-slate-800 text-slate-400 hover:border-rose-500/60 hover:text-slate-200 transition-colors flex items-center justify-between"
+              className="flex-1 px-4 py-2.5 text-left text-xs rounded-2xl bg-[#141f32] border border-slate-800 text-slate-300 hover:border-rose-500/60 hover:text-white transition-colors flex items-center justify-between gap-2"
             >
               <span>
                 {lang === 'es'
-                  ? '¿Continuar chateando o enviar fotos?'
-                  : 'Continue chatting or send photos?'}
+                  ? 'Activa tu membresía para liberar el chat de texto libre'
+                  : 'Subscribe to unlock unlimited free-text chat'}
               </span>
               <Lock className="w-3.5 h-3.5 text-rose-400 shrink-0" />
             </button>
+          </div>
+        ) : !hasPaidSubscription ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="text-[11px] font-bold text-emerald-300 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>
+                  {hasIncomingMessages
+                    ? lang === 'es'
+                      ? 'Elige una respuesta rápida gratuita:'
+                      : 'Pick a free quick reply:'
+                    : lang === 'es'
+                    ? 'Elige un mensaje predefinido para iniciar:'
+                    : 'Pick a predefined opener to start:'}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => onPromptUpgrade('chat', profile)}
+                className="text-[10px] font-bold text-rose-400 hover:text-rose-300 underline shrink-0"
+              >
+                {lang === 'es' ? 'Liberar chat libre' : 'Unlock free chat'}
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+              {predefinedOptions.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleSendPredefined(opt.text)}
+                  className="px-3 py-2 rounded-2xl bg-[#141f32] hover:bg-rose-600/30 border border-slate-700 hover:border-rose-500 text-left text-xs font-medium text-slate-100 transition-all active:scale-95 flex items-center gap-1.5"
+                >
+                  <Send className="w-3 h-3 text-rose-400 shrink-0" />
+                  <span>{opt.text}</span>
+                </button>
+              ))}
+            </div>
+            <p className="text-[10px] text-slate-400 px-1 leading-snug">
+              {lang === 'es'
+                ? 'Sin texto libre en cuentas gratuitas (evita envío de contactos externos). Después de pagar puedes escribir libremente.'
+                : 'Free typing is disabled on free accounts to prevent external contact sharing. Unlock free typing after subscribing.'}
+            </p>
           </div>
         ) : (
           <form onSubmit={handleSend} className="flex items-center gap-2">
@@ -386,9 +440,7 @@ export const DatingChatView: React.FC<DatingChatViewProps> = ({
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
               placeholder={
-                hasPaidSubscription 
-                  ? (lang === 'es' ? 'Escribe un mensaje para conectar...' : 'Type a message to connect...')
-                  : (lang === 'es' ? 'Escribe tu primer mensaje gratis...' : 'Write your free 1st message...')
+                lang === 'es' ? 'Escribe un mensaje para conectar...' : 'Type a message to connect...'
               }
               className="flex-1 px-4 py-2.5 text-xs rounded-2xl bg-[#141f32] border border-slate-800 text-white placeholder-slate-500 focus:outline-none focus:border-rose-500"
             />

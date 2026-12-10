@@ -5,6 +5,7 @@ import {
   ChatMessage,
   CurrencyCode,
   DatingProfile,
+  GpsStatus,
   IgnoreReasonKey,
   IntentionType,
   PaymentMethodId,
@@ -14,6 +15,10 @@ import {
   UserAuth,
 } from '../types';
 import { PLAN_USD_PRICING } from '../constants/currency';
+import {
+  FREE_REPLY_OPTIONS,
+  isAllowedPredefinedMessage,
+} from '../constants/predefinedChats';
 
 // ─── Defaults ────────────────────────────────────────────────────────────────
 
@@ -72,8 +77,9 @@ interface ProfileRow {
   radar_distance_pct: number;
   distance_meters: number;
   gender: string;
-  alarm_preferences: AlarmPreferences;
-  created_at: string;
+  has_real_gps?: boolean;
+  alarm_preferences?: AlarmPreferences;
+  created_at?: string;
 }
 
 interface SubscriptionRow {
@@ -183,6 +189,7 @@ function mapProfileRow(row: ProfileRow): DatingProfile {
     isVerified: row.is_verified ?? false,
     instantPhotosEnabled: row.instant_photos_enabled ?? true,
     gender: (row.gender as DatingProfile['gender']) ?? 'other',
+    hasRealGps: Boolean(row.has_real_gps),
     radarAngle: row.radar_angle ?? 0,
     radarDistancePct: row.radar_distance_pct ?? 50,
     isIgnored: false,
@@ -236,22 +243,10 @@ function mapAlarmEventRow(row: AlarmEventRow): AlarmEvent {
   };
 }
 
-// ─── SIMULATED DEMO REPLIES ────────────────────────────────────────────────────
+// ─── SIMULATED DEMO REPLIES (uses predefined free replies) ─────────────────────
 
-const SIMULATED_REPLIES_ES = [
-  '¡Hola! Qué bueno verte cerca en el radar 😊',
-  '¡Hola! Justo vi tu mensaje. ¡Me interesa conectar! ¿Qué planes tienes hoy?',
-  '¡Hola! Qué buena onda. ¿Seguimos la charla por acá?',
-  'Hey 👋 Me alegra que hayas escrito. ¿De dónde eres?',
-  'Hola 😊 Tu perfil me pareció muy interesante. ¡Cuéntame más de ti!',
-];
-const SIMULATED_REPLIES_EN = [
-  'Hey! Great seeing you nearby on radar 😊',
-  'Hi! Just saw your message. Would love to connect!',
-  "Hey! Nice to hear from you. Let's keep chatting!",
-  'Hey 👋 Glad you wrote. Where are you from?',
-  'Hi 😊 Your profile looks really interesting!',
-];
+const SIMULATED_REPLIES_ES = FREE_REPLY_OPTIONS.slice(0, 4).map((o) => o.es);
+const SIMULATED_REPLIES_EN = FREE_REPLY_OPTIONS.slice(0, 4).map((o) => o.en);
 
 // ─── MAIN SERVICE CLASS ────────────────────────────────────────────────────────
 
@@ -267,6 +262,7 @@ class SupabaseBackendService {
   > = new Map();
   private _alarmPrefs: AlarmPreferences = { ...DEFAULT_ALARMS };
   private _alarmEvents: AlarmEvent[] = [];
+  private _gpsStatus: GpsStatus = 'idle';
   private _initialized = false;
 
   // ── INIT ────────────────────────────────────────────────────────────────────
@@ -364,16 +360,27 @@ class SupabaseBackendService {
   }
 
   private async _loadRadarProfiles(userId: string): Promise<void> {
-    const { data } = await supabase
-      .from('profiles')
-      .select('*')
-      .neq('id', userId)
-      .eq('is_ghost_mode', false)
-      .order('is_online', { ascending: false })
-      .limit(50);
+    const rpcRes = await supabase.rpc('get_nearby_profiles', {
+      p_max_distance_km: this._filters.maxDistanceKm || 10,
+    });
 
-    if (data) {
-      this._profiles = (data as ProfileRow[]).map((row) => {
+    let rows: ProfileRow[] | null = null;
+
+    if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+      rows = rpcRes.data as ProfileRow[];
+    } else {
+      const fallback = await supabase
+        .from('profiles')
+        .select('*')
+        .neq('id', userId)
+        .eq('is_ghost_mode', false)
+        .order('is_online', { ascending: false })
+        .limit(50);
+      if (fallback.data) rows = fallback.data as ProfileRow[];
+    }
+
+    if (rows) {
+      this._profiles = rows.map((row) => {
         const meta = this._ignoredMeta.get(row.id);
         return {
           ...mapProfileRow(row),
@@ -384,6 +391,46 @@ class SupabaseBackendService {
         };
       });
     }
+  }
+
+  getGpsStatus(): GpsStatus {
+    return this._gpsStatus;
+  }
+
+  async syncMyLocation(): Promise<GpsStatus> {
+    const userId = this._currentUser?.id;
+    if (!userId) return 'idle';
+
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      this._gpsStatus = 'unavailable';
+      return this._gpsStatus;
+    }
+
+    this._gpsStatus = 'requesting';
+
+    return new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const { latitude, longitude } = pos.coords;
+          const { error } = await supabase.rpc('update_my_location', {
+            p_lat: latitude,
+            p_lng: longitude,
+          });
+          this._gpsStatus = error ? 'unavailable' : 'active';
+          await this._loadRadarProfiles(userId);
+          resolve(this._gpsStatus);
+        },
+        (err) => {
+          this._gpsStatus = err.code === err.PERMISSION_DENIED ? 'denied' : 'unavailable';
+          resolve(this._gpsStatus);
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 60000,
+        }
+      );
+    });
   }
 
   // ── AUTH ────────────────────────────────────────────────────────────────────
@@ -885,6 +932,13 @@ class SupabaseBackendService {
 
     const target = this.getProfileById(receiverId);
     if (target?.isIgnored) return null;
+
+    // Anti-leakage enforcement: without paid subscription, only 1 predefined message is allowed
+    if (!this.hasActiveSubscription()) {
+      const quota = this.getChatQuotaStatus(receiverId);
+      if (!quota.hasFreeFirstMessageLeft) return null;
+      if (!isAllowedPredefinedMessage(text)) return null;
+    }
 
     const { data, error } = await supabase
       .from('chats')
