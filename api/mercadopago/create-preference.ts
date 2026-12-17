@@ -62,7 +62,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
     const mpMode = process.env.MP_MODE || 'simulated';
 
     // Keep simulated mode when requested or when MP_MODE=simulated / token missing
-    if (body.forceSimulate || !mpToken || mpMode === 'simulated') {
+    if (body.forceSimulate === true || !mpToken || (mpMode === 'simulated' && body.forceSimulate !== false)) {
       return res.status(200).json({
         mode: 'simulated',
         preferenceId: `SIM-PREF-${Date.now()}`,
@@ -125,8 +125,11 @@ export default async function handler(req: ReqLike, res: ResLike) {
       });
     }
 
+    const effectiveMode =
+      mpMode === 'sandbox' || mpToken.startsWith('TEST-') ? 'sandbox' : 'live';
+
     return res.status(200).json({
-      mode: mpToken.startsWith('TEST-') ? 'sandbox' : 'live',
+      mode: effectiveMode,
       preferenceId: mpData.id,
       initPoint: mpData.init_point,
       sandboxInitPoint: mpData.sandbox_init_point,

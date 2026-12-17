@@ -9,6 +9,7 @@ import {
   Wallet,
   X,
   XCircle,
+  ExternalLink,
 } from 'lucide-react';
 import { Language, PaymentTransactionStatus } from '../types';
 import { MercadoPagoPreferenceResult } from '../services/mercadopagoService';
@@ -23,6 +24,8 @@ interface MercadoPagoCheckoutModalProps {
     subMethod: string,
     statusDetail: string
   ) => Promise<void>;
+  onOpenRealSandbox?: () => Promise<void>;
+  sandboxError?: string | null;
   onClose: () => void;
 }
 
@@ -33,6 +36,8 @@ export const MercadoPagoCheckoutModal: React.FC<MercadoPagoCheckoutModalProps> =
   preference,
   lang,
   onSimulateResult,
+  onOpenRealSandbox,
+  sandboxError,
   onClose,
 }) => {
   const [subMethod, setSubMethod] = useState<MpSubMethod>('account_money');
@@ -197,6 +202,31 @@ export const MercadoPagoCheckoutModal: React.FC<MercadoPagoCheckoutModalProps> =
                 : 'Safe simulation mode: no real charges are made and the transaction is saved in Supabase.'}
             </span>
           </div>
+
+          {onOpenRealSandbox && (
+            <div className="pt-1 border-t border-slate-800/80 space-y-1.5">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={async () => {
+                  setIsSubmitting(true);
+                  await onOpenRealSandbox();
+                  setIsSubmitting(false);
+                }}
+                className="w-full py-2 rounded-xl bg-[#111b2e] hover:bg-[#172540] border border-sky-800/60 text-sky-300 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>
+                  {lang === 'es'
+                    ? 'Abrir Checkout Pro Sandbox real (Vercel)'
+                    : 'Open real Checkout Pro Sandbox (Vercel)'}
+                </span>
+              </button>
+              {sandboxError && (
+                <p className="text-[10px] text-amber-300 text-center">{sandboxError}</p>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -60,6 +60,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
   } | null>(null);
   const [mpPreference, setMpPreference] = useState<MercadoPagoPreferenceResult | null>(null);
   const [isMpModalOpen, setIsMpModalOpen] = useState(false);
+  const [mpSandboxError, setMpSandboxError] = useState<string | null>(null);
   const [transactions, setTransactions] = useState<PaymentTransaction[]>(() =>
     datingBackend.getPaymentTransactions()
   );
@@ -97,6 +98,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
         return;
       }
 
+      setMpSandboxError(null);
       setMpPreference(pref);
       setIsMpModalOpen(true);
       return;
@@ -169,6 +171,33 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
             : 'Simulated payment REJECTED. Try again or pick another method.',
       });
     }
+  };
+
+  const handleOpenRealMpSandbox = async () => {
+    setMpSandboxError(null);
+    const user = datingBackend.getCurrentUser();
+    const pref = await createMercadoPagoPreference(
+      selectedPlan,
+      currency,
+      user?.id,
+      user?.email,
+      false
+    );
+    const targetUrl =
+      pref.mode === 'sandbox'
+        ? pref.sandboxInitPoint || pref.initPoint
+        : pref.initPoint || pref.sandboxInitPoint;
+
+    if (pref.mode !== 'simulated' && targetUrl) {
+      window.location.href = targetUrl;
+      return;
+    }
+
+    setMpSandboxError(
+      lang === 'es'
+        ? 'El Checkout Pro real requiere correr en Vercel (o `vercel dev`) con MP_ACCESS_TOKEN y MP_MODE=sandbox.'
+        : 'Real Checkout Pro requires Vercel (or `vercel dev`) with MP_ACCESS_TOKEN and MP_MODE=sandbox.'
+    );
   };
 
   const handleApprovePending = async (txId: string) => {
@@ -586,9 +615,12 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
         preference={mpPreference}
         lang={lang}
         onSimulateResult={handleMpSimulatedResult}
+        onOpenRealSandbox={handleOpenRealMpSandbox}
+        sandboxError={mpSandboxError}
         onClose={() => {
           setIsMpModalOpen(false);
           setMpPreference(null);
+          setMpSandboxError(null);
         }}
       />
     </div>
