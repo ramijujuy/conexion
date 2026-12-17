@@ -30,6 +30,7 @@ import { MobileUpgradePromptModal } from './components/MobileUpgradePromptModal'
 import { AlarmsModal } from './components/AlarmsModal';
 import { ToastNotification } from './components/ToastNotification';
 import { DeviceFrameWrapper } from './components/DeviceFrameWrapper';
+import { AdminDashboardView } from './components/AdminDashboardView';
 
 function LoadingScreen() {
   return (
@@ -65,6 +66,7 @@ export default function App() {
   const [activeChatProfile, setActiveChatProfile] = useState<DatingProfile | null>(null);
   const [isIgnoredListOpen, setIsIgnoredListOpen] = useState(false);
   const [isWebPortalOpen, setIsWebPortalOpen] = useState(false);
+  const [isAdminOpen, setIsAdminOpen] = useState(false);
 
   // Mobile Prompt
   const [isMobilePromptOpen, setIsMobilePromptOpen] = useState(false);
@@ -150,6 +152,9 @@ export default function App() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (event === 'SIGNED_IN' && session?.user) {
+        if (typeof window !== 'undefined' && sessionStorage.getItem('reg_in_progress') === '1') {
+          return;
+        }
         await datingBackend.initialize();
         syncState();
         setIsAppLoading(false);
@@ -354,6 +359,7 @@ export default function App() {
     setCurrentUser(null);
     setActiveChatProfile(null);
     setIsWebPortalOpen(false);
+    setIsAdminOpen(false);
     showToast(lang === 'es' ? 'Sesión cerrada.' : 'Logged out.');
   };
 
@@ -563,6 +569,51 @@ export default function App() {
     );
   }
 
+  if (currentUser.isBanned) {
+    return (
+      <div className="min-h-screen bg-[#070b14] text-white flex items-center justify-center px-6">
+        <div className="max-w-sm w-full p-6 rounded-3xl bg-[#0c1322] border border-rose-800/70 text-center space-y-4">
+          <h2 className="text-lg font-extrabold text-rose-400">
+            {lang === 'es' ? 'Cuenta suspendida' : 'Account suspended'}
+          </h2>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            {currentUser.banReason ||
+              (lang === 'es'
+                ? 'Tu cuenta fue suspendida por moderación.'
+                : 'Your account has been suspended by moderation.')}
+          </p>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-xs font-bold"
+          >
+            {lang === 'es' ? 'Cerrar sesión' : 'Log out'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isAdminOpen && currentUser.isAdmin) {
+    return (
+      <div className="relative min-h-screen bg-[#070b14] text-white">
+        <AdminDashboardView
+          onBack={() => {
+            setIsAdminOpen(false);
+            refreshData();
+          }}
+          onActionToast={showToast}
+          lang={lang}
+        />
+        <ToastNotification
+          message={toastMessage}
+          type={toastType}
+          onClose={() => setToastMessage(null)}
+        />
+      </div>
+    );
+  }
+
   if (isWebPortalOpen) {
     return (
       <div className="relative min-h-screen bg-[#070b14] text-white">
@@ -656,6 +707,7 @@ export default function App() {
         onOpenIgnoredList={() => setIsIgnoredListOpen(true)}
         onOpenFilters={() => setActiveTab('filters')}
         onOpenAlarms={handleOpenAlarms}
+        onOpenAdmin={() => setIsAdminOpen(true)}
         alarms={alarmPrefs}
         onLogout={handleLogout}
         ignoredCount={ignoredProfiles.length}

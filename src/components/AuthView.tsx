@@ -102,6 +102,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccessAuth, lang }) => {
 
     setIsLoading(true);
     setErrorMsg(null);
+    if (typeof window !== 'undefined') sessionStorage.removeItem('reg_in_progress');
 
     const { error } = await datingBackend.login(usernameOrEmail.trim(), password);
     setIsLoading(false);
@@ -130,6 +131,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccessAuth, lang }) => {
   const handleDemoLogin = async () => {
     setIsLoading(true);
     setErrorMsg(null);
+    if (typeof window !== 'undefined') sessionStorage.removeItem('reg_in_progress');
     const { error } = await datingBackend.login('demo@cercanias.app', 'demo123456');
     if (!error) {
       setIsLoading(false);
@@ -146,6 +148,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccessAuth, lang }) => {
     );
 
     if (!regResult.error && !regResult.needsEmailConfirmation) {
+      if (typeof window !== 'undefined') sessionStorage.removeItem('reg_in_progress');
       const loginResult = await datingBackend.login('demo@cercanias.app', 'demo123456');
       setIsLoading(false);
       if (!loginResult.error) {

@@ -84,9 +84,58 @@ export interface UserAuth {
   photos: string[]; // up to 3 profile photos
   selectedIconPhotoIndex: number | null; // null means anonymous icon
   isGhostMode: boolean;
+  isAdmin?: boolean;
+  isBanned?: boolean;
+  banReason?: string;
   alarms: AlarmPreferences;
   preferredCurrency?: CurrencyCode;
   subscription: SubscriptionInfo;
+}
+
+export interface AdminOverview {
+  total_users: number;
+  online_users: number;
+  verified_users: number;
+  banned_users: number;
+  active_subscriptions: number;
+  total_messages: number;
+  approved_tx_count: number;
+  pending_tx_count: number;
+}
+
+export interface AdminUserItem {
+  id: string;
+  username: string;
+  email: string;
+  name: string;
+  birth_date?: string;
+  is_admin: boolean;
+  is_verified: boolean;
+  is_banned: boolean;
+  ban_reason?: string;
+  is_online: boolean;
+  is_ghost_mode: boolean;
+  sub_active: boolean;
+  sub_plan_id?: string;
+  created_at: string;
+}
+
+export interface AdminTransactionItem {
+  id: string;
+  user_id: string;
+  user_email?: string;
+  user_name: string;
+  provider: string;
+  payment_method: string;
+  plan_id: string;
+  currency_code: string;
+  amount_local: number;
+  amount_usd: number;
+  external_reference: string;
+  provider_payment_id?: string;
+  status: PaymentTransactionStatus;
+  is_simulated: boolean;
+  created_at: string;
 }
 
 export interface DatingProfile {

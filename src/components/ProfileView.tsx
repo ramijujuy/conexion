@@ -20,7 +20,8 @@ import {
   ShieldCheck,
   HeartHandshake,
   Bell,
-  BellRing
+  BellRing,
+  Shield
 } from 'lucide-react';
 import { AlarmPreferences, IntentionType, Language, Theme } from '../types';
 import { translations } from '../i18n/translations';
@@ -35,6 +36,7 @@ interface ProfileViewProps {
   onOpenIgnoredList: () => void;
   onOpenFilters: () => void;
   onOpenAlarms: () => void;
+  onOpenAdmin?: () => void;
   alarms: AlarmPreferences;
   onLogout: () => void;
   ignoredCount: number;
@@ -54,6 +56,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onOpenIgnoredList,
   onOpenFilters,
   onOpenAlarms,
+  onOpenAdmin,
   alarms,
   onLogout,
   ignoredCount,
@@ -378,7 +381,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <span>
                   {hasPaidSubscription
                     ? (lang === 'es' ? 'Membresía Activa ✓' : 'Active Membership ✓')
-                    : (lang === 'es' ? 'Cuenta Gratuita (1er Msg Libre)' : 'Free Account (1st Msg Free)')}
+                    : (lang === 'es' ? 'Cuenta Gratuita (Chat Predefinido)' : 'Free Account (Predefined Chat)')}
                 </span>
               </h4>
               <p className="text-[11px] text-slate-400">
@@ -396,6 +399,34 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {lang === 'es' ? 'Web Oficial' : 'Website'}
           </button>
         </div>
+
+        {/* Admin Dashboard Entry (Only visible if currentUser.isAdmin is true in Supabase) */}
+        {currentUser?.isAdmin && onOpenAdmin && (
+          <div className="p-4 rounded-3xl bg-gradient-to-r from-indigo-950/70 via-[#0e1628] to-rose-950/50 border border-indigo-700/60 flex items-center justify-between gap-3 shadow-lg">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 flex items-center justify-center">
+                <Shield className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="text-xs font-bold text-white">
+                  {lang === 'es' ? 'Panel Administrador' : 'Admin Dashboard'}
+                </h4>
+                <p className="text-[11px] text-slate-400">
+                  {lang === 'es'
+                    ? 'Gestiona usuarios, verificaciones, suspensiones y pagos'
+                    : 'Manage users, verifications, bans & payments'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shrink-0"
+            >
+              {lang === 'es' ? 'Abrir' : 'Open'}
+            </button>
+          </div>
+        )}
 
         {/* Privacy & Stealth Settings */}
         <div className="p-4 rounded-3xl bg-[#0c1322] border border-slate-800 space-y-3.5">

@@ -1,5 +1,8 @@
 import { supabase, uploadPhoto } from '../lib/supabase';
 import {
+  AdminOverview,
+  AdminTransactionItem,
+  AdminUserItem,
   AlarmEvent,
   AlarmPreferences,
   ChatMessage,
@@ -63,6 +66,9 @@ interface ProfileRow {
   photos: string[];
   selected_icon_photo_index: number | null;
   is_ghost_mode: boolean;
+  is_admin?: boolean;
+  is_banned?: boolean;
+  ban_reason?: string | null;
   preferred_currency: string | null;
   height_cm: number;
   weight_kg: number;
@@ -353,6 +359,9 @@ class SupabaseBackendService {
         photos: p.photos ?? [],
         selectedIconPhotoIndex: p.selected_icon_photo_index,
         isGhostMode: p.is_ghost_mode,
+        isAdmin: Boolean(p.is_admin),
+        isBanned: Boolean(p.is_banned),
+        banReason: p.ban_reason ?? undefined,
         alarms: p.alarm_preferences ?? { ...DEFAULT_ALARMS },
         preferredCurrency: (p.preferred_currency as CurrencyCode) ?? 'ARS',
         subscription: mapSubscriptionRow(subRes.data as SubscriptionRow | null),
@@ -536,6 +545,7 @@ class SupabaseBackendService {
     if (error) return { error: error.message, needsEmailConfirmation: false };
 
     if (typeof window !== 'undefined') {
+      sessionStorage.setItem('reg_in_progress', '1');
       sessionStorage.setItem('reg_username', cleanUsername);
       sessionStorage.setItem('reg_email', email);
       sessionStorage.setItem('reg_birth_date', birthDate);
@@ -606,6 +616,10 @@ class SupabaseBackendService {
     const { error } = await supabase.from('profiles').update(updatePayload).eq('id', user.id);
     if (error) return { error: error.message };
 
+    if (typeof window !== 'undefined') {
+      sessionStorage.removeItem('reg_in_progress');
+    }
+
     await this._loadUserData(user.id);
     return { error: null };
   }
@@ -614,6 +628,9 @@ class SupabaseBackendService {
     const userId = this._currentUser?.id;
     if (userId) {
       await supabase.rpc('set_user_online', { p_user_id: userId, p_is_online: false });
+    }
+    if (typeof window !== 'undefined') {
+      sessionStorage.removeItem('reg_in_progress');
     }
     await supabase.auth.signOut();
     this._currentUser = null;
@@ -1532,6 +1549,67 @@ class SupabaseBackendService {
     return () => {
       supabase.removeChannel(channel);
     };
+  }
+
+  // ── ADMIN & MODERATION ──────────────────────────────────────────────────────
+
+  async adminGetOverview(): Promise<AdminOverview | null> {
+    const { data, error } = await supabase.rpc('admin_get_overview');
+    if (error || !data) return null;
+    return data as AdminOverview;
+  }
+
+  async adminListUsers(): Promise<AdminUserItem[]> {
+    const { data, error } = await supabase.rpc('admin_list_users');
+    if (error || !data) return [];
+    return data as AdminUserItem[];
+  }
+
+  async adminListTransactions(): Promise<AdminTransactionItem[]> {
+    const { data, error } = await supabase.rpc('admin_list_transactions');
+    if (error || !data) return [];
+    return data as AdminTransactionItem[];
+  }
+
+  async adminSetUserVerified(userId: string, verified: boolean): Promise<boolean> {
+    const { error } = await supabase.rpc('admin_set_user_verified', {
+      p_target_user_id: userId,
+      p_verified: verified,
+    });
+    return !error;
+  }
+
+  async adminSetUserBanned(
+    userId: string,
+    banned: boolean,
+    reason?: string
+  ): Promise<boolean> {
+    const { error } = await supabase.rpc('admin_set_user_banned', {
+      p_target_user_id: userId,
+      p_banned: banned,
+      p_reason: reason ?? null,
+    });
+    return !error;
+  }
+
+  async adminSetSubscription(
+    userId: string,
+    active: boolean,
+    planId: SubscriptionPlanId = 'monthly'
+  ): Promise<boolean> {
+    const { error } = await supabase.rpc('admin_set_subscription', {
+      p_target_user_id: userId,
+      p_active: active,
+      p_plan_id: planId,
+    });
+    return !error;
+  }
+
+  async adminApproveTransaction(txId: string): Promise<boolean> {
+    const { error } = await supabase.rpc('admin_approve_transaction', {
+      p_tx_id: txId,
+    });
+    return !error;
   }
 
   // ── RESET / MISC ─────────────────────────────────────────────────────────────
