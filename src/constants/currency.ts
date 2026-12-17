@@ -148,10 +148,15 @@ export function detectDefaultCurrency(lang: Language): CurrencyCode {
   }
 }
 
-export function formatLocalPriceFromUsd(usdAmount: number, currencyCode: CurrencyCode): string {
+export function getLocalAmountFromUsd(usdAmount: number, currencyCode: CurrencyCode): number {
   const cfg = getCurrencyConfig(currencyCode);
   const rawConverted = usdAmount * cfg.rateFromUsd;
-  const converted = cfg.decimals === 0 ? Math.round(rawConverted) : Number(rawConverted.toFixed(2));
+  return cfg.decimals === 0 ? Math.round(rawConverted) : Number(rawConverted.toFixed(2));
+}
+
+export function formatLocalPriceFromUsd(usdAmount: number, currencyCode: CurrencyCode): string {
+  const cfg = getCurrencyConfig(currencyCode);
+  const converted = getLocalAmountFromUsd(usdAmount, currencyCode);
 
   try {
     return new Intl.NumberFormat(cfg.locale, {

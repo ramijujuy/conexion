@@ -198,6 +198,69 @@ export default function App() {
     });
   }, [currentUser?.id, syncState]);
 
+  // Handle MercadoPago Checkout redirect return params (?mp_status=...)
+  useEffect(() => {
+    if (!currentUser?.id || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const mpStatus = params.get('mp_status');
+    if (!mpStatus) return;
+
+    const plan = (params.get('plan') || 'annual') as 'monthly' | 'semiannual' | 'annual';
+    const currency = (params.get('currency') || 'ARS') as import('./types').CurrencyCode;
+    const extRef = params.get('ext_ref') || `mp_return_${Date.now()}`;
+    const paymentId = params.get('payment_id') || params.get('collection_id') || undefined;
+
+    window.history.replaceState({}, document.title, window.location.pathname);
+
+    if (mpStatus === 'approved') {
+      datingBackend
+        .recordPaymentTransaction({
+          provider: 'mercadopago',
+          paymentMethod: 'mercadopago',
+          planId: plan,
+          currencyCode: currency,
+          externalReference: extRef,
+          providerPaymentId: paymentId,
+          status: 'approved',
+          isSimulated: false,
+          statusDetail: 'accredited',
+        })
+        .then(() => {
+          syncState();
+          showToast(t.subscription.subscribedSuccess, 'success');
+        });
+    } else if (mpStatus === 'pending') {
+      datingBackend
+        .recordPaymentTransaction({
+          provider: 'mercadopago',
+          paymentMethod: 'mercadopago',
+          planId: plan,
+          currencyCode: currency,
+          externalReference: extRef,
+          providerPaymentId: paymentId,
+          status: 'pending',
+          isSimulated: false,
+          statusDetail: 'pending_waiting_payment',
+        })
+        .then(() => {
+          syncState();
+          showToast(
+            lang === 'es'
+              ? 'Tu pago en MercadoPago quedó pendiente de acreditación.'
+              : 'Your MercadoPago payment is pending.',
+            'alert'
+          );
+        });
+    } else {
+      showToast(
+        lang === 'es'
+          ? 'El pago en MercadoPago no se completó.'
+          : 'MercadoPago payment was not completed.',
+        'alert'
+      );
+    }
+  }, [currentUser?.id, lang, syncState, showToast, t.subscription.subscribedSuccess]);
+
   // Global Realtime: incoming messages & profile presence
   useEffect(() => {
     if (!currentUser?.id) return;

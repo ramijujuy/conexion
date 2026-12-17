@@ -9,12 +9,14 @@ import {
   IgnoreReasonKey,
   IntentionType,
   PaymentMethodId,
+  PaymentTransaction,
+  PaymentTransactionStatus,
   RadarFilters,
   SubscriptionInfo,
   SubscriptionPlanId,
   UserAuth,
 } from '../types';
-import { PLAN_USD_PRICING } from '../constants/currency';
+import { getLocalAmountFromUsd, PLAN_USD_PRICING } from '../constants/currency';
 import {
   FREE_REPLY_OPTIONS,
   isAllowedPredefinedMessage,
@@ -126,6 +128,25 @@ interface AlarmEventRow {
   profile_avatar: string | null;
   message: string | null;
   is_read: boolean;
+  created_at: string;
+}
+
+interface PaymentTransactionRow {
+  id: string;
+  user_id: string;
+  provider: string;
+  payment_method: string;
+  plan_id: string;
+  currency_code: string;
+  amount_local: number;
+  amount_usd: number;
+  external_reference: string;
+  preference_id: string | null;
+  provider_payment_id: string | null;
+  sub_method: string | null;
+  status: string;
+  is_simulated: boolean;
+  status_detail: string | null;
   created_at: string;
 }
 
@@ -243,6 +264,26 @@ function mapAlarmEventRow(row: AlarmEventRow): AlarmEvent {
   };
 }
 
+function mapPaymentTxRow(row: PaymentTransactionRow): PaymentTransaction {
+  return {
+    id: row.id,
+    provider: row.provider,
+    paymentMethod: row.payment_method as PaymentMethodId,
+    planId: row.plan_id as SubscriptionPlanId,
+    currencyCode: row.currency_code as CurrencyCode,
+    amountLocal: Number(row.amount_local),
+    amountUsd: Number(row.amount_usd),
+    externalReference: row.external_reference,
+    preferenceId: row.preference_id ?? undefined,
+    providerPaymentId: row.provider_payment_id ?? undefined,
+    subMethod: row.sub_method ?? undefined,
+    status: row.status as PaymentTransactionStatus,
+    isSimulated: row.is_simulated,
+    statusDetail: row.status_detail ?? undefined,
+    createdAt: row.created_at,
+  };
+}
+
 // ─── SIMULATED DEMO REPLIES (uses predefined free replies) ─────────────────────
 
 const SIMULATED_REPLIES_ES = FREE_REPLY_OPTIONS.slice(0, 4).map((o) => o.es);
@@ -262,6 +303,7 @@ class SupabaseBackendService {
   > = new Map();
   private _alarmPrefs: AlarmPreferences = { ...DEFAULT_ALARMS };
   private _alarmEvents: AlarmEvent[] = [];
+  private _transactions: PaymentTransaction[] = [];
   private _gpsStatus: GpsStatus = 'idle';
   private _initialized = false;
 
@@ -354,7 +396,11 @@ class SupabaseBackendService {
       this._alarmEvents = (alarmsRes.data as AlarmEventRow[]).map(mapAlarmEventRow);
     }
 
-    await Promise.all([this._loadRadarProfiles(userId), this.loadAllChats()]);
+    await Promise.all([
+      this._loadRadarProfiles(userId),
+      this.loadAllChats(),
+      this.loadPaymentTransactions(),
+    ]);
 
     supabase.rpc('set_user_online', { p_user_id: userId, p_is_online: true }).then(() => {});
   }
@@ -577,6 +623,7 @@ class SupabaseBackendService {
     this._subscription = { isActive: false, autoRenew: false };
     this._alarmPrefs = { ...DEFAULT_ALARMS };
     this._alarmEvents = [];
+    this._transactions = [];
   }
 
   // ── PROFILE UPDATE ───────────────────────────────────────────────────────────
@@ -693,7 +740,11 @@ class SupabaseBackendService {
   async refreshProfiles(): Promise<void> {
     const userId = this._currentUser?.id;
     if (!userId) return;
-    await Promise.all([this._loadRadarProfiles(userId), this.loadAllChats()]);
+    await Promise.all([
+      this._loadRadarProfiles(userId),
+      this.loadAllChats(),
+      this.loadPaymentTransactions(),
+    ]);
   }
 
   // ── FILTERS ─────────────────────────────────────────────────────────────────
@@ -788,6 +839,127 @@ class SupabaseBackendService {
         subscription: sub,
       };
     }
+  }
+
+  // ── PAYMENT TRANSACTIONS (MercadoPago Simulator & History) ─────────────────
+
+  async loadPaymentTransactions(): Promise<PaymentTransaction[]> {
+    const userId = this._currentUser?.id;
+    if (!userId) return [];
+
+    const { data, error } = await supabase
+      .from('payment_transactions')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(20);
+
+    if (!error && data) {
+      this._transactions = (data as PaymentTransactionRow[]).map(mapPaymentTxRow);
+    }
+    return this._transactions;
+  }
+
+  getPaymentTransactions(): PaymentTransaction[] {
+    return this._transactions;
+  }
+
+  async recordPaymentTransaction(params: {
+    provider?: string;
+    paymentMethod: PaymentMethodId;
+    planId: SubscriptionPlanId;
+    currencyCode: CurrencyCode;
+    externalReference: string;
+    preferenceId?: string;
+    providerPaymentId?: string;
+    subMethod?: string;
+    status: PaymentTransactionStatus;
+    isSimulated: boolean;
+    statusDetail?: string;
+  }): Promise<PaymentTransaction | null> {
+    const userId = this._currentUser?.id;
+    if (!userId) return null;
+
+    const pricing = PLAN_USD_PRICING[params.planId];
+    const amountLocal = getLocalAmountFromUsd(pricing.totalUsd, params.currencyCode);
+    const providerPaymentId =
+      params.providerPaymentId || `SIM-PAY-${Date.now().toString().slice(-8)}`;
+
+    const { data, error } = await supabase
+      .from('payment_transactions')
+      .insert({
+        user_id: userId,
+        provider: params.provider || 'mercadopago',
+        payment_method: params.paymentMethod,
+        plan_id: params.planId,
+        currency_code: params.currencyCode,
+        amount_local: amountLocal,
+        amount_usd: pricing.totalUsd,
+        external_reference: params.externalReference,
+        preference_id: params.preferenceId ?? null,
+        provider_payment_id: providerPaymentId,
+        sub_method: params.subMethod ?? null,
+        status: params.status,
+        is_simulated: params.isSimulated,
+        status_detail: params.statusDetail ?? null,
+      })
+      .select()
+      .single();
+
+    let tx: PaymentTransaction;
+    if (!error && data) {
+      tx = mapPaymentTxRow(data as PaymentTransactionRow);
+    } else {
+      // Fallback in-memory transaction if SQL migration 005 has not been run yet
+      tx = {
+        id: `local_tx_${Date.now()}`,
+        provider: params.provider || 'mercadopago',
+        paymentMethod: params.paymentMethod,
+        planId: params.planId,
+        currencyCode: params.currencyCode,
+        amountLocal,
+        amountUsd: pricing.totalUsd,
+        externalReference: params.externalReference,
+        preferenceId: params.preferenceId,
+        providerPaymentId,
+        subMethod: params.subMethod,
+        status: params.status,
+        isSimulated: params.isSimulated,
+        statusDetail: params.statusDetail,
+        createdAt: new Date().toISOString(),
+      };
+    }
+
+    this._transactions = [tx, ...this._transactions];
+
+    if (params.status === 'approved') {
+      await this.subscribe(params.planId, params.paymentMethod, params.currencyCode);
+    }
+
+    return tx;
+  }
+
+  async approvePendingTransaction(txId: string): Promise<void> {
+    const userId = this._currentUser?.id;
+    const tx = this._transactions.find((t) => t.id === txId);
+    if (!userId || !tx) return;
+
+    if (!tx.id.startsWith('local_tx_')) {
+      await supabase
+        .from('payment_transactions')
+        .update({
+          status: 'approved',
+          status_detail: 'accredited_simulated',
+        })
+        .eq('id', tx.id)
+        .eq('user_id', userId);
+    }
+
+    this._transactions = this._transactions.map((t) =>
+      t.id === txId ? { ...t, status: 'approved', statusDetail: 'accredited_simulated' } : t
+    );
+
+    await this.subscribe(tx.planId, tx.paymentMethod, tx.currencyCode);
   }
 
   async cancelSubscription(): Promise<void> {

@@ -8,10 +8,25 @@ import {
   Globe,
   Smartphone,
   Coins,
+  Clock,
+  XCircle,
+  History,
 } from 'lucide-react';
-import { CurrencyCode, Language, PaymentMethodId, SubscriptionPlanId } from '../types';
+import {
+  CurrencyCode,
+  Language,
+  PaymentMethodId,
+  PaymentTransaction,
+  PaymentTransactionStatus,
+  SubscriptionPlanId,
+} from '../types';
 import { translations } from '../i18n/translations';
 import { datingBackend } from '../services/supabaseBackend';
+import {
+  createMercadoPagoPreference,
+  MercadoPagoPreferenceResult,
+} from '../services/mercadopagoService';
+import { MercadoPagoCheckoutModal } from './MercadoPagoCheckoutModal';
 import {
   detectDefaultCurrency,
   formatLocalPriceFromUsd,
@@ -36,9 +51,18 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
     const userCurr = datingBackend.getCurrentUser()?.preferredCurrency;
     return userCurr || detectDefaultCurrency(lang);
   });
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>('local');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>('mercadopago');
   const [isProcessing, setIsProcessing] = useState(false);
   const [successBanner, setSuccessBanner] = useState(false);
+  const [statusFeedback, setStatusFeedback] = useState<{
+    type: 'pending' | 'rejected';
+    text: string;
+  } | null>(null);
+  const [mpPreference, setMpPreference] = useState<MercadoPagoPreferenceResult | null>(null);
+  const [isMpModalOpen, setIsMpModalOpen] = useState(false);
+  const [transactions, setTransactions] = useState<PaymentTransaction[]>(() =>
+    datingBackend.getPaymentTransactions()
+  );
 
   const t = translations[lang];
   const currentSub = datingBackend.getSubscription();
@@ -54,13 +78,109 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
   };
 
   const handleSubscribe = async () => {
+    setStatusFeedback(null);
     setIsProcessing(true);
-    await datingBackend.subscribe(selectedPlan, paymentMethod, currency);
+
+    if (paymentMethod === 'mercadopago') {
+      const user = datingBackend.getCurrentUser();
+      const pref = await createMercadoPagoPreference(
+        selectedPlan,
+        currency,
+        user?.id,
+        user?.email,
+        true
+      );
+      setIsProcessing(false);
+
+      if (pref.mode !== 'simulated' && (pref.sandboxInitPoint || pref.initPoint)) {
+        window.location.href = (pref.sandboxInitPoint || pref.initPoint)!;
+        return;
+      }
+
+      setMpPreference(pref);
+      setIsMpModalOpen(true);
+      return;
+    }
+
+    const externalRef = `cercanias_${datingBackend.getCurrentUser()?.id || 'user'}_${selectedPlan}_${currency}_${Date.now()}`;
+    await datingBackend.recordPaymentTransaction({
+      provider: paymentMethod,
+      paymentMethod,
+      planId: selectedPlan,
+      currencyCode: currency,
+      externalReference: externalRef,
+      status: 'approved',
+      isSimulated: true,
+      statusDetail: 'simulated_instant_approval',
+    });
+
+    setTransactions([...datingBackend.getPaymentTransactions()]);
     setIsProcessing(false);
     setSuccessBanner(true);
     setTimeout(() => {
       onSuccessSubscribe();
     }, 1500);
+  };
+
+  const handleMpSimulatedResult = async (
+    status: PaymentTransactionStatus,
+    subMethod: string,
+    statusDetail: string
+  ) => {
+    if (!mpPreference) return;
+
+    await datingBackend.recordPaymentTransaction({
+      provider: 'mercadopago',
+      paymentMethod: 'mercadopago',
+      planId: mpPreference.planId,
+      currencyCode: mpPreference.currency,
+      externalReference: mpPreference.externalReference,
+      preferenceId: mpPreference.preferenceId,
+      subMethod,
+      status,
+      isSimulated: true,
+      statusDetail,
+    });
+
+    setTransactions([...datingBackend.getPaymentTransactions()]);
+    setIsMpModalOpen(false);
+    setMpPreference(null);
+
+    if (status === 'approved') {
+      setStatusFeedback(null);
+      setSuccessBanner(true);
+      setTimeout(() => {
+        onSuccessSubscribe();
+      }, 1500);
+    } else if (status === 'pending') {
+      setStatusFeedback({
+        type: 'pending',
+        text:
+          lang === 'es'
+            ? 'Pago simulado en estado PENDIENTE. Puedes acreditar el pago desde el historial abajo para activar tu membresía.'
+            : 'Simulated payment is PENDING. You can approve it from the history below to activate membership.',
+      });
+    } else {
+      setStatusFeedback({
+        type: 'rejected',
+        text:
+          lang === 'es'
+            ? 'Pago simulado RECHAZADO (fondos insuficientes). Intenta nuevamente o elige otro medio.'
+            : 'Simulated payment REJECTED. Try again or pick another method.',
+      });
+    }
+  };
+
+  const handleApprovePending = async (txId: string) => {
+    setIsProcessing(true);
+    await datingBackend.approvePendingTransaction(txId);
+    setTransactions([...datingBackend.getPaymentTransactions()]);
+    setIsProcessing(false);
+    setStatusFeedback(null);
+    setSuccessBanner(true);
+    setTimeout(() => {
+      onSuccessSubscribe();
+    }, 1200);
   };
 
   const handleCancelSub = async () => {
@@ -157,6 +277,23 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
           <div className="p-4 rounded-3xl bg-emerald-950/60 border border-emerald-600 text-emerald-200 text-xs font-bold flex items-center gap-2 shadow-lg">
             <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
             <span>{t.subscription.subscribedSuccess}</span>
+          </div>
+        )}
+
+        {statusFeedback && (
+          <div
+            className={`p-4 rounded-3xl border text-xs font-bold flex items-center gap-2.5 shadow-lg ${
+              statusFeedback.type === 'pending'
+                ? 'bg-amber-950/60 border-amber-600/80 text-amber-200'
+                : 'bg-rose-950/60 border-rose-600/80 text-rose-200'
+            }`}
+          >
+            {statusFeedback.type === 'pending' ? (
+              <Clock className="w-5 h-5 text-amber-400 shrink-0" />
+            ) : (
+              <XCircle className="w-5 h-5 text-rose-400 shrink-0" />
+            )}
+            <span>{statusFeedback.text}</span>
           </div>
         )}
 
@@ -366,12 +503,94 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
             <>
               <Zap className="w-4 h-4 fill-white" />
               <span>
-                {t.subscription.selectPlanBtn} ({currency})
+                {paymentMethod === 'mercadopago'
+                  ? lang === 'es'
+                    ? `Continuar con MercadoPago (${currency})`
+                    : `Continue with MercadoPago (${currency})`
+                  : `${t.subscription.selectPlanBtn} (${currency})`}
               </span>
             </>
           )}
         </button>
+
+        {/* Payment Transaction History */}
+        {transactions.length > 0 && (
+          <div className="p-4 rounded-3xl bg-[#0c1322] border border-slate-800 space-y-3">
+            <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
+              <History className="w-4 h-4 text-sky-400" />
+              <span>
+                {lang === 'es' ? 'Historial de pagos recientes' : 'Recent payment history'}
+              </span>
+            </h4>
+            <div className="space-y-2">
+              {transactions.slice(0, 5).map((tx) => (
+                <div
+                  key={tx.id}
+                  className="p-3 rounded-2xl bg-[#11192b] border border-slate-800/80 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-white capitalize">{tx.provider}</span>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          tx.status === 'approved'
+                            ? 'bg-emerald-950/70 text-emerald-300 border border-emerald-700/60'
+                            : tx.status === 'pending'
+                            ? 'bg-amber-950/70 text-amber-300 border border-amber-700/60'
+                            : 'bg-rose-950/70 text-rose-300 border border-rose-700/60'
+                        }`}
+                      >
+                        {tx.status === 'approved'
+                          ? lang === 'es'
+                            ? 'Aprobado'
+                            : 'Approved'
+                          : tx.status === 'pending'
+                          ? lang === 'es'
+                            ? 'Pendiente'
+                            : 'Pending'
+                          : lang === 'es'
+                          ? 'Rechazado'
+                          : 'Rejected'}
+                      </span>
+                      {tx.isSimulated && (
+                        <span className="text-[9px] text-slate-400 bg-slate-800 px-1.5 py-0.5 rounded">
+                          Simulado
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-slate-400 mt-0.5 font-mono truncate">
+                      {tx.planId.toUpperCase()} • {tx.amountLocal} {tx.currencyCode} •{' '}
+                      {tx.providerPaymentId || tx.preferenceId || tx.externalReference}
+                    </p>
+                  </div>
+
+                  {tx.status === 'pending' && (
+                    <button
+                      type="button"
+                      onClick={() => handleApprovePending(tx.id)}
+                      disabled={isProcessing}
+                      className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold shrink-0"
+                    >
+                      {lang === 'es' ? 'Acreditar' : 'Approve'}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
+
+      <MercadoPagoCheckoutModal
+        isOpen={isMpModalOpen}
+        preference={mpPreference}
+        lang={lang}
+        onSimulateResult={handleMpSimulatedResult}
+        onClose={() => {
+          setIsMpModalOpen(false);
+          setMpPreference(null);
+        }}
+      />
     </div>
   );
 };

@@ -40,6 +40,26 @@ export type PaymentMethodId =
   | 'transfer'
   | (string & {});
 
+export type PaymentTransactionStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
+
+export interface PaymentTransaction {
+  id: string;
+  provider: string;
+  paymentMethod: PaymentMethodId;
+  planId: SubscriptionPlanId;
+  currencyCode: CurrencyCode;
+  amountLocal: number;
+  amountUsd: number;
+  externalReference: string;
+  preferenceId?: string;
+  providerPaymentId?: string;
+  subMethod?: string;
+  status: PaymentTransactionStatus;
+  isSimulated: boolean;
+  statusDetail?: string;
+  createdAt: string;
+}
+
 export interface SubscriptionInfo {
   isActive: boolean;
   planId?: SubscriptionPlanId;

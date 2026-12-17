@@ -9,6 +9,13 @@ TRUNCATE TABLE public.chats RESTART IDENTITY CASCADE;
 TRUNCATE TABLE public.alarm_events RESTART IDENTITY CASCADE;
 TRUNCATE TABLE public.ignored_profiles RESTART IDENTITY CASCADE;
 
+DO $$
+BEGIN
+  IF to_regclass('public.payment_transactions') IS NOT NULL THEN
+    TRUNCATE TABLE public.payment_transactions RESTART IDENTITY CASCADE;
+  END IF;
+END $$;
+
 -- 2. Opción A: Borrar SOLO los usuarios demo (@demo.cercanias.app y demo@cercanias.app)
 --    (Descomenta el bloque B si quieres borrar ABSOLUTAMENTE TODOS los usuarios registrados)
 DELETE FROM auth.users
