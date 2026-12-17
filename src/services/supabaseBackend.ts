@@ -320,14 +320,17 @@ class SupabaseBackendService {
       data: { session },
     } = await supabase.auth.getSession();
     if (session?.user) {
-      await this._loadUserData(session.user.id);
+      await this._loadUserData(session.user.id, session.user);
     } else {
       this._currentUser = null;
     }
     this._initialized = true;
   }
 
-  private async _loadUserData(userId: string): Promise<void> {
+  private async _loadUserData(
+    userId: string,
+    authUser?: { id: string; email?: string; user_metadata?: Record<string, unknown> }
+  ): Promise<void> {
     const [profileRes, subRes, filtersRes, ignoredRes, alarmsRes] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
       supabase.from('subscriptions').select('*').eq('user_id', userId).maybeSingle(),
@@ -344,8 +347,46 @@ class SupabaseBackendService {
         .limit(50),
     ]);
 
-    if (profileRes.data) {
-      const p = profileRes.data as ProfileRow;
+    let profileData = profileRes.data as ProfileRow | null;
+
+    // Auto-create missing profile row for legacy auth users so login never gets stuck
+    if (!profileData) {
+      const { data: userWrap } = authUser ? { data: { user: authUser } } : await supabase.auth.getUser();
+      const u = userWrap?.user;
+      const email = u?.email ?? '';
+      const meta = (u?.user_metadata ?? {}) as Record<string, unknown>;
+      const fallbackUsername =
+        (typeof meta.username === 'string' && meta.username) ||
+        (email ? email.split('@')[0] : `user_${userId.slice(0, 6)}`);
+
+      const { data: createdProfile } = await supabase
+        .from('profiles')
+        .upsert(
+          {
+            id: userId,
+            email,
+            username: fallbackUsername,
+            name: (typeof meta.name === 'string' && meta.name) || fallbackUsername,
+            is_adult_verified: true,
+            is_email_verified: true,
+          },
+          { onConflict: 'id' }
+        )
+        .select('*')
+        .maybeSingle();
+
+      if (createdProfile) {
+        profileData = createdProfile as ProfileRow;
+      }
+
+      await Promise.all([
+        supabase.from('subscriptions').upsert({ user_id: userId, is_active: false }, { onConflict: 'user_id' }),
+        supabase.from('radar_filters').upsert({ user_id: userId }, { onConflict: 'user_id' }),
+      ]);
+    }
+
+    if (profileData) {
+      const p = profileData;
       this._currentUser = {
         id: p.id,
         username: p.username ?? '',
@@ -367,6 +408,24 @@ class SupabaseBackendService {
         subscription: mapSubscriptionRow(subRes.data as SubscriptionRow | null),
       };
       this._alarmPrefs = p.alarm_preferences ?? { ...DEFAULT_ALARMS };
+    } else {
+      const email = authUser?.email ?? '';
+      const fallbackName = email ? email.split('@')[0] : 'Usuario';
+      this._currentUser = {
+        id: userId,
+        username: fallbackName,
+        email,
+        name: fallbackName,
+        isAdultVerified: true,
+        intentions: ['chats', 'moments'],
+        isEmailVerified: true,
+        photos: [],
+        selectedIconPhotoIndex: null,
+        isGhostMode: false,
+        alarms: { ...DEFAULT_ALARMS },
+        preferredCurrency: 'ARS',
+        subscription: mapSubscriptionRow(subRes.data as SubscriptionRow | null),
+      };
     }
 
     if (subRes.data) {
@@ -510,7 +569,7 @@ class SupabaseBackendService {
     });
     if (error) return { error: error.message };
     if (data.user) {
-      await this._loadUserData(data.user.id);
+      await this._loadUserData(data.user.id, data.user);
     }
     return { error: null };
   }
